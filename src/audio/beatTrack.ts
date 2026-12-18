@@ -667,7 +667,6 @@ export function buildChart(env: Envelope, duration: number, difficulty: Difficul
     }
   })
 
-  const key = findKey(env)
   return {
     bpm: Math.round(bpm * 10) / 10,
     duration,
@@ -675,74 +674,6 @@ export function buildChart(env: Envelope, duration: number, difficulty: Difficul
     downbeats: info.filter((b) => b.pos === 0).map((b) => b.t),
     steady,
     sections,
-    notes: pitchNotes(env, notes, period, key),
-    key,
+    notes,
   }
-}
-
-const MAJOR_SCALE = [0, 2, 4, 5, 7, 9, 11]
-
-/**
- * Give every note the pitch class that is sounding in the music when it
- * lands, read from the harmony (and bass) chroma just after the hit. Left
- * hand leans on the bass (the chord root), right hand on the upper harmony.
- * Notes outside the song's key count half, so a passing note never wins.
- */
-function pitchNotes(env: Envelope, notes: Note[], period: number, key: { tonic: number; minor: boolean }): Note[] {
-  const major = (key.tonic + (key.minor ? 3 : 0)) % 12
-  const inKey = (pc: number) => MAJOR_SCALE.includes((pc - major + 12) % 12)
-  for (const n of notes) {
-    const v = meanBands(env, n.time - 0.03, n.time + Math.min(0.4, period * 0.75))
-    let best = 0
-    let bestScore = -1
-    for (let pc = 0; pc < 12; pc++) {
-      const score = (n.side === 'L' ? v[pc] + 0.6 * v[BASS + pc] : v[pc]) * (inKey(pc) ? 1 : 0.5)
-      if (score > bestScore) {
-        bestScore = score
-        best = pc
-      }
-    }
-    n.pitch = best
-  }
-  return notes
-}
-
-/**
- * Song key from the mean harmony + bass chroma (Krumhansl–Kessler profiles),
- * so tuned hit sounds (Christmas chimes) fit the music. tonic: 0 = A … 11 = G#.
- */
-function findKey(env: Envelope): { tonic: number; minor: boolean } {
-  const MAJOR = [6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88]
-  const MINOR = [6.33, 2.68, 3.52, 5.38, 2.6, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17]
-  const frames = env.bands.length / NB
-  const mean = new Array(12).fill(0)
-  for (let f = 0; f < frames; f++) for (let c = 0; c < 12; c++) mean[c] += env.bands[f * NB + c] + env.bands[f * NB + BASS + c]
-  const corr = (prof: number[], tonic: number) => {
-    const n = 12
-    const mx = mean.reduce((a, b) => a + b, 0) / n
-    const my = prof.reduce((a, b) => a + b, 0) / n
-    let sxy = 0
-    let sxx = 0
-    let syy = 0
-    for (let c = 0; c < n; c++) {
-      const x = mean[(c + tonic) % 12] - mx
-      const y = prof[c] - my
-      sxy += x * y
-      sxx += x * x
-      syy += y * y
-    }
-    return sxy / Math.sqrt(sxx * syy || 1)
-  }
-  let best = { tonic: 0, minor: false }
-  let bestR = -Infinity
-  for (let t = 0; t < 12; t++) {
-    for (const minor of [false, true]) {
-      const r = corr(minor ? MINOR : MAJOR, t)
-      if (r > bestR) {
-        bestR = r
-        best = { tonic: t, minor }
-      }
-    }
-  }
-  return best
 }

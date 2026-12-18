@@ -200,6 +200,35 @@ $('demo').addEventListener('click', () => {
 })
 $('start').addEventListener('click', () => void begin())
 
+// ───────────────────────── full screen (iPad, Android, desktop) ─────────────────────────
+type FsDoc = Document & { webkitFullscreenEnabled?: boolean; webkitFullscreenElement?: Element | null; webkitExitFullscreen?: () => void }
+type FsEl = HTMLElement & { webkitRequestFullscreen?: () => void }
+const fsDoc = document as FsDoc
+const fsBtn = $('fullscreen')
+// iPhone Safari has no element full screen, so the button stays hidden there
+if (document.fullscreenEnabled || fsDoc.webkitFullscreenEnabled) fsBtn.hidden = false
+const isFull = () => !!(document.fullscreenElement || fsDoc.webkitFullscreenElement)
+fsBtn.addEventListener('click', () => {
+  try {
+    if (isFull()) {
+      if (document.exitFullscreen) void document.exitFullscreen()
+      else fsDoc.webkitExitFullscreen?.()
+    } else {
+      const el = document.documentElement as FsEl
+      if (el.requestFullscreen) void el.requestFullscreen().catch(() => toast('無法全螢幕 · full screen not allowed'))
+      else el.webkitRequestFullscreen?.()
+    }
+  } catch {
+    toast('無法全螢幕 · full screen not allowed')
+  }
+})
+const onFsChange = () => {
+  fsBtn.classList.toggle('on', isFull())
+  fsBtn.setAttribute('aria-label', isFull() ? 'Exit full screen' : 'Full screen')
+}
+document.addEventListener('fullscreenchange', onFsChange)
+document.addEventListener('webkitfullscreenchange', onFsChange)
+
 // ───────────────────────── Christmas variant ─────────────────────────
 const XMAS_SONG = { name: 'The Most Precious Gift', url: songUrl('songs/the-most-precious-gift.mp3') }
 const tagline = document.querySelector('.tagline')!
@@ -340,11 +369,11 @@ function startGame(): void {
   const p = player
   engine = new Engine(chart, leadFor(difficulty, chart.bpm), view, (ms) => p.timeAt(ms), difficulty)
   kitShown = -1
-  kits?.setXmas(xmas, chart.key)
+  kits?.setXmas(xmas)
   // drums land on the music's beat when the hit can be seen coming
   engine.onCue = (n, side) => {
     const at = p.ctxTimeAt(n.time)
-    kits?.play({ kit: n.kit, side, beat: n.beat, cymbal: n.cymbal, vel: 0.9, at, pitch: n.pitch })
+    kits?.play({ kit: n.kit, side, beat: n.beat, cymbal: n.cymbal, vel: 0.9, at })
     p.duck(at)
   }
   engine.onEvent = (e) => {
@@ -353,7 +382,7 @@ function startGame(): void {
     else {
       const n = e.note
       if (!n.cued) {
-        kits?.play({ kit: n.kit, side: e.side ?? n.side, beat: n.beat, cymbal: n.cymbal, vel: HitKits.velocity(e.judgment, e.slap), pitch: n.pitch })
+        kits?.play({ kit: n.kit, side: e.side ?? n.side, beat: n.beat, cymbal: n.cymbal, vel: HitKits.velocity(e.judgment, e.slap) })
         p.duck()
       }
       if (e.slap) kits?.slap()
@@ -478,7 +507,8 @@ function finish(): void {
 
 /** switch the percussion kit when the song enters a new section */
 function updateKit(t: number): void {
-  if (!chart || !kits) return
+  // Christmas mode keeps one snare + cymbal kit, so no kit banner
+  if (!chart || !kits || xmas) return
   let k = chart.sections[0]?.kit ?? 0
   for (const s of chart.sections) if (s.start <= t) k = s.kit
   if (kits.setKit(k) || kitShown < 0) {

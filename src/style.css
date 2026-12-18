@@ -1155,3 +1155,49 @@ body.xmas .snow {
 .hold-bar {
   width: min(320px, 100%);
 }
+
+/* ───────── full-screen toggle (iPad, Android, desktop) ───────── */
+.fs-btn {
+  position: absolute;
+  right: calc(12px + var(--safe-r));
+  bottom: calc(14px + var(--safe-b));
+  z-index: 30;
+  width: 40px;
+  height: 40px;
+  padding: 8px;
+  display: grid;
+  place-items: center;
+  background: rgba(10, 4, 30, 0.55);
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  border-radius: 8px;
+  cursor: pointer;
+  opacity: 0.75;
+}
+
+.fs-btn[hidden] {
+  display: none;
+}
+
+.fs-btn:hover,
+.fs-btn:focus-visible {
+  opacity: 1;
+}
+
+.fs-btn svg {
+  width: 22px;
+  height: 22px;
+  fill: none;
+  stroke: var(--text);
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.fs-btn .fs-close,
+.fs-btn.on .fs-open {
+  display: none;
+}
+
+.fs-btn.on .fs-close {
+  display: block;
+}
