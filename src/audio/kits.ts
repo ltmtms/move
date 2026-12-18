@@ -293,20 +293,23 @@ const KITS: { name: string; make: (b: B) => Omit<Kit, 'name'> }[] = [
     }),
   },
   {
-    // Christmas variant only (not in the per-song rotation): marching snares + cymbals
+    // Christmas variant only (not in the per-song rotation): bass drum, tom-toms, snare, cymbals
     name: 'CHRISTMAS',
-    make: ({ membrane, noise, both, crash, hat }) => {
-      const snare = (freq: number, body: string, decay: number, level = 1) =>
+    make: ({ membrane, noise, metal, both, crash }) => {
+      const snare = (freq: number, body: string, decay: number) =>
         both(
-          noise({ type: 'white', filter: 'bandpass', freq, q: 0.7, decay, level: 2 * level }),
-          membrane(body, { pitchDecay: 0.02, octaves: 2, decay: 0.12, level: 0.95 * level }),
+          noise({ type: 'white', filter: 'bandpass', freq, q: 0.7, decay, level: 2 }),
+          membrane(body, { pitchDecay: 0.02, octaves: 2, decay: 0.12, level: 0.95 }),
         )
+      const bassDrum = membrane('C1', { pitchDecay: 0.05, octaves: 6, decay: 0.45, level: 1.1 })
+      // ride cymbal: a short bright ping
+      const ride = metal(520, { harmonicity: 5.1, modulationIndex: 24, resonance: 5200, octaves: 1.2, decay: 0.35, level: 0.32 })
       return {
-        // left: deeper field snare, right: tight snare; the downbeat is the fullest
-        L: [snare(2200, 'E2', 0.24, 1.1), snare(2400, 'F2', 0.2), snare(2600, 'F#2', 0.18)],
-        R: [snare(3200, 'A2', 0.2, 1.1), snare(3400, 'B2', 0.16), snare(3600, 'C3', 0.14)],
-        // off-beats: a soft snare tap and a hi-hat
-        hat: { L: snare(4000, 'C3', 0.07, 0.6), R: hat(420, 0.06) },
+        // [downbeat: bass drum, beat 3: tom-tom, beats 2 & 4: snare]
+        L: [bassDrum, membrane('G1', { pitchDecay: 0.08, octaves: 2.5, decay: 0.5, level: 0.95 }), snare(2400, 'F2', 0.2)], // floor tom
+        R: [bassDrum, membrane('D2', { pitchDecay: 0.06, octaves: 2, decay: 0.38, level: 0.9 }), snare(3400, 'B2', 0.16)], // high tom
+        // off-beats: ride cymbal
+        hat: { L: ride, R: ride },
         cymbal: crash(1.1),
       }
     },
