@@ -393,10 +393,21 @@ export class HitKits {
     return x.root - 12 + PENTA[((i % 5) + 5) % 5] + 12 * Math.floor(i / 5)
   }
 
-  /** one chime per hit: left hand lower, right hand higher, downbeat on the root */
-  private chime(o: { side: Side; beat: number; cymbal: boolean; vel: number }, t: number, vel: number): void {
-    const step = o.beat < 0 ? 1 : o.beat === 0 ? 0 : o.beat === 2 ? 2 : o.beat === 1 ? 3 : 4
-    this.xmas!.bell(this.note(step + (o.side === 'R' ? 5 : 0)), t, o.beat < 0 ? vel * 0.8 : vel)
+  /**
+   * One chime per hit at the pitch sounding in the music (`pitch`, 0 = A),
+   * left hand in A4–G#5, right hand in E5–D#6. Without a pitch, falls back
+   * to the key's pentatonic.
+   */
+  private chime(o: { side: Side; beat: number; pitch?: number }, t: number, vel: number): void {
+    let midi: number
+    if (o.pitch !== undefined) {
+      const lo = o.side === 'L' ? 69 : 76
+      midi = lo + ((69 + o.pitch - lo) % 12 + 12) % 12
+    } else {
+      const step = o.beat < 0 ? 1 : o.beat === 0 ? 0 : o.beat === 2 ? 2 : o.beat === 1 ? 3 : 4
+      midi = this.note(step + (o.side === 'R' ? 5 : 0))
+    }
+    this.xmas!.bell(midi, t, o.beat < 0 ? vel * 0.8 : vel)
   }
 
   /** returns true when the kit just changed (for the HUD banner) */
@@ -412,7 +423,7 @@ export class HitKits {
    * optional cymbal. `at` is an AudioContext time; a future `at` puts the
    * drum exactly on the music's beat.
    */
-  play(o: { kit: number; side: Side; beat: number; cymbal: boolean; vel: number; at?: number }): void {
+  play(o: { kit: number; side: Side; beat: number; cymbal: boolean; vel: number; at?: number; pitch?: number }): void {
     const kit = this.kit(this.index(o.kit))
     const t = Math.max(Tone.now(), o.at ?? 0)
     const accent = o.beat === 0 ? 1 : o.beat < 0 ? 0.75 : 0.85

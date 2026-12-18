@@ -23,6 +23,8 @@ export interface Note {
   kit: number
   /** also crash a cymbal on this hit (phrase starts, double saucers) */
   cymbal: boolean
+  /** pitch class sounding in the music when it lands (0 = A … 11 = G#), for tuned hit sounds */
+  pitch?: number
 }
 
 export interface Section {

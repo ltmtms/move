@@ -667,6 +667,7 @@ export function buildChart(env: Envelope, duration: number, difficulty: Difficul
     }
   })
 
+  const key = findKey(env)
   return {
     bpm: Math.round(bpm * 10) / 10,
     duration,
@@ -674,9 +675,36 @@ export function buildChart(env: Envelope, duration: number, difficulty: Difficul
     downbeats: info.filter((b) => b.pos === 0).map((b) => b.t),
     steady,
     sections,
-    notes,
-    key: findKey(env),
+    notes: pitchNotes(env, notes, period, key),
+    key,
   }
+}
+
+const MAJOR_SCALE = [0, 2, 4, 5, 7, 9, 11]
+
+/**
+ * Give every note the pitch class that is sounding in the music when it
+ * lands, read from the harmony (and bass) chroma just after the hit. Left
+ * hand leans on the bass (the chord root), right hand on the upper harmony.
+ * Notes outside the song's key count half, so a passing note never wins.
+ */
+function pitchNotes(env: Envelope, notes: Note[], period: number, key: { tonic: number; minor: boolean }): Note[] {
+  const major = (key.tonic + (key.minor ? 3 : 0)) % 12
+  const inKey = (pc: number) => MAJOR_SCALE.includes((pc - major + 12) % 12)
+  for (const n of notes) {
+    const v = meanBands(env, n.time - 0.03, n.time + Math.min(0.4, period * 0.75))
+    let best = 0
+    let bestScore = -1
+    for (let pc = 0; pc < 12; pc++) {
+      const score = (n.side === 'L' ? v[pc] + 0.6 * v[BASS + pc] : v[pc]) * (inKey(pc) ? 1 : 0.5)
+      if (score > bestScore) {
+        bestScore = score
+        best = pc
+      }
+    }
+    n.pitch = best
+  }
+  return notes
 }
 
 /**

@@ -344,7 +344,7 @@ function startGame(): void {
   // drums land on the music's beat when the hit can be seen coming
   engine.onCue = (n, side) => {
     const at = p.ctxTimeAt(n.time)
-    kits?.play({ kit: n.kit, side, beat: n.beat, cymbal: n.cymbal, vel: 0.9, at })
+    kits?.play({ kit: n.kit, side, beat: n.beat, cymbal: n.cymbal, vel: 0.9, at, pitch: n.pitch })
     p.duck(at)
   }
   engine.onEvent = (e) => {
@@ -353,7 +353,7 @@ function startGame(): void {
     else {
       const n = e.note
       if (!n.cued) {
-        kits?.play({ kit: n.kit, side: e.side ?? n.side, beat: n.beat, cymbal: n.cymbal, vel: HitKits.velocity(e.judgment, e.slap) })
+        kits?.play({ kit: n.kit, side: e.side ?? n.side, beat: n.beat, cymbal: n.cymbal, vel: HitKits.velocity(e.judgment, e.slap), pitch: n.pitch })
         p.duck()
       }
       if (e.slap) kits?.slap()
