@@ -81,11 +81,114 @@ function makeSaucerSprite(color: string): HTMLCanvasElement {
   return c
 }
 
+/** Christmas variant: wrapping-paper / ribbon colour pairs for the gift boxes. */
+const GIFT_COLORS: [string, string][] = [
+  ['#e8213a', '#ffd34d'],
+  ['#1fae4b', '#ff3b4e'],
+  ['#2d7bff', '#f4f7ff'],
+  ['#ffc23c', '#d4183c'],
+  ['#9b4dff', '#7dffb0'],
+  ['#ff5fa8', '#ffffff'],
+  ['#e6eef5', '#e8213a'],
+]
+
+function shade(hex: string, f: number): string {
+  const n = parseInt(hex.slice(1), 16)
+  const ch = (v: number) => Math.round(f >= 0 ? v + (255 - v) * f : v * (1 + f))
+  return `rgb(${ch(n >> 16)},${ch((n >> 8) & 255)},${ch(n & 255)})`
+}
+
+/** A gift box in oblique 3D: shaded front, top and right faces, cross ribbon and a bow. */
+function makeGiftSprite(box: string, ribbon: string): HTMLCanvasElement {
+  const S = 256
+  const c = document.createElement('canvas')
+  c.width = c.height = S
+  const g = c.getContext('2d')!
+  const poly = (pts: number[], fill: string) => {
+    g.fillStyle = fill
+    g.beginPath()
+    g.moveTo(pts[0], pts[1])
+    for (let i = 2; i < pts.length; i += 2) g.lineTo(pts[i], pts[i + 1])
+    g.closePath()
+    g.fill()
+  }
+  // soft glow so the box reads against a dark room
+  const glow = g.createRadialGradient(128, 136, 10, 128, 136, 128)
+  glow.addColorStop(0, box + '88')
+  glow.addColorStop(0.5, box + '26')
+  glow.addColorStop(1, box + '00')
+  g.fillStyle = glow
+  g.fillRect(0, 0, S, S)
+  g.translate(-2, 6)
+  // front face x 52..164, y 100..212; depth offset (+44, -34)
+  const front = g.createLinearGradient(52, 100, 164, 212)
+  front.addColorStop(0, shade(box, 0.12))
+  front.addColorStop(1, shade(box, -0.18))
+  g.fillStyle = front
+  g.fillRect(52, 100, 112, 112)
+  poly([52, 100, 164, 100, 208, 66, 96, 66], shade(box, 0.35))
+  poly([164, 100, 208, 66, 208, 178, 164, 212], shade(box, -0.4))
+  // ribbon: front vertical strip, right-face vertical strip, cross on the lid
+  poly([99, 100, 117, 100, 117, 212, 99, 212], ribbon)
+  poly([179, 88.4, 193, 77.6, 193, 189.6, 179, 200.4], shade(ribbon, -0.35))
+  poly([99, 100, 117, 100, 161, 66, 143, 66], shade(ribbon, 0.25))
+  poly([67, 88.4, 179, 88.4, 193, 77.6, 81, 77.6], shade(ribbon, 0.25))
+  // edge highlights
+  g.strokeStyle = 'rgba(255,255,255,0.55)'
+  g.lineWidth = 2
+  g.beginPath()
+  g.moveTo(52, 212)
+  g.lineTo(52, 100)
+  g.lineTo(164, 100)
+  g.lineTo(208, 66)
+  g.moveTo(52, 100)
+  g.lineTo(96, 66)
+  g.lineTo(208, 66)
+  g.moveTo(164, 100)
+  g.lineTo(164, 212)
+  g.stroke()
+  // bow
+  const bx = 130
+  const by = 80
+  g.lineWidth = 9
+  g.strokeStyle = ribbon
+  g.fillStyle = shade(ribbon, -0.3)
+  for (const dir of [-1, 1]) {
+    g.save()
+    g.translate(bx, by)
+    g.rotate(dir * 0.55)
+    g.beginPath()
+    g.ellipse(dir * 24, -12, 24, 13, 0, 0, Math.PI * 2)
+    g.fill()
+    g.stroke()
+    g.restore()
+  }
+  g.lineWidth = 7
+  g.beginPath()
+  g.moveTo(bx - 4, by + 2)
+  g.quadraticCurveTo(bx - 20, by + 18, bx - 30, by + 30)
+  g.moveTo(bx + 4, by + 2)
+  g.quadraticCurveTo(bx + 18, by + 18, bx + 24, by + 32)
+  g.stroke()
+  g.fillStyle = shade(ribbon, 0.2)
+  g.beginPath()
+  g.arc(bx, by - 2, 10, 0, Math.PI * 2)
+  g.fill()
+  // sparkle
+  g.fillStyle = '#ffffff'
+  g.globalAlpha = 0.9
+  g.beginPath()
+  g.arc(70, 118, 5, 0, Math.PI * 2)
+  g.fill()
+  return c
+}
+
 export class Renderer {
   private ctx: CanvasRenderingContext2D
   private canvas: HTMLCanvasElement
   private view: View
   private sprites: Record<Side, HTMLCanvasElement>
+  private gifts: HTMLCanvasElement[] | null = null
   private particles: Particle[] = []
   private popups: Popup[] = []
   private trails: Record<Side, { x: number; y: number; t: number; fast: boolean }[]> = { L: [], R: [] }
@@ -101,11 +204,12 @@ export class Renderer {
     this.sprites = { L: makeSaucerSprite(COLOR.L), R: makeSaucerSprite(COLOR.R) }
   }
 
-  /** Christmas variant: red and green saucers instead of cyan and pink. */
+  /** Christmas variant: red and green trails, gift boxes instead of saucers. */
   setXmas(on: boolean): void {
     COLOR.L = on ? '#ff3b4e' : '#00f0ff'
     COLOR.R = on ? '#3dff7a' : '#ff2bd6'
     this.sprites = { L: makeSaucerSprite(COLOR.L), R: makeSaucerSprite(COLOR.R) }
+    this.gifts = on ? GIFT_COLORS.map(([box, ribbon]) => makeGiftSprite(box, ribbon)) : null
   }
 
   resize(): void {
@@ -353,7 +457,10 @@ export class Renderer {
     ctx.translate(pos.x, pos.y)
     ctx.rotate(spin)
     const pulse = 1 + this.beatPulse * 0.06
-    ctx.drawImage(this.sprites[n.side], (-size / 2) * pulse, (-size / 2) * pulse, size * pulse, size * pulse)
+    const sprite = this.gifts ? this.gifts[n.id % this.gifts.length] : this.sprites[n.side]
+    // right-hand gifts are mirrored so they show their other side
+    if (this.gifts && n.side === 'R') ctx.scale(-1, 1)
+    ctx.drawImage(sprite, (-size / 2) * pulse, (-size / 2) * pulse, size * pulse, size * pulse)
     ctx.restore()
   }
 
