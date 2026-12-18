@@ -101,6 +101,13 @@ export class Renderer {
     this.sprites = { L: makeSaucerSprite(COLOR.L), R: makeSaucerSprite(COLOR.R) }
   }
 
+  /** Christmas variant: red and green saucers instead of cyan and pink. */
+  setXmas(on: boolean): void {
+    COLOR.L = on ? '#ff3b4e' : '#00f0ff'
+    COLOR.R = on ? '#3dff7a' : '#ff2bd6'
+    this.sprites = { L: makeSaucerSprite(COLOR.L), R: makeSaucerSprite(COLOR.R) }
+  }
+
   resize(): void {
     const rect = this.canvas.getBoundingClientRect()
     // phones: cap the backing store so fill-rate never limits the frame rate

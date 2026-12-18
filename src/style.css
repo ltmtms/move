@@ -1091,3 +1091,55 @@ body:not(.in-game) .camera-tint {
     animation: none;
   }
 }
+
+/* ───────── Christmas variant ───────── */
+.xmas-btn {
+  border-color: #ff3b4e;
+  color: #ffe9e9;
+}
+
+body.xmas {
+  --cyan: #3dff7a;
+  --pink: #ff3b4e;
+  --violet: #d4183c;
+  --gold: #ffd75e;
+  --bg: #04100a;
+  --panel: rgba(6, 26, 14, 0.8);
+}
+
+body.xmas .xmas-btn {
+  border-color: #3dff7a;
+}
+
+.snow {
+  display: none;
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 1;
+  background-image:
+    radial-gradient(3px 3px at 20px 30px, #fff 50%, transparent 51%),
+    radial-gradient(2px 2px at 90px 140px, #fff 50%, transparent 51%),
+    radial-gradient(4px 4px at 160px 80px, rgba(255, 255, 255, 0.85) 50%, transparent 51%),
+    radial-gradient(2px 2px at 230px 190px, #fff 50%, transparent 51%),
+    radial-gradient(3px 3px at 300px 60px, rgba(255, 255, 255, 0.9) 50%, transparent 51%);
+  background-size: 320px 220px;
+  animation: snowfall 14s linear infinite;
+  opacity: 0.7;
+}
+
+body.xmas .snow {
+  display: block;
+}
+
+@keyframes snowfall {
+  to {
+    background-position: 0 220px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .snow {
+    animation: none;
+  }
+}

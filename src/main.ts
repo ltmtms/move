@@ -197,6 +197,30 @@ $('demo').addEventListener('click', () => {
 })
 $('start').addEventListener('click', () => void begin())
 
+// ───────────────────────── Christmas variant ─────────────────────────
+const XMAS_SONG = { name: 'The Most Precious Gift', url: songUrl('songs/the-most-precious-gift.mp3') }
+const tagline = document.querySelector('.tagline')!
+const TAGLINE = tagline.textContent
+let xmas = false
+
+$('xmas').addEventListener('click', () => {
+  xmas = !xmas
+  document.body.classList.toggle('xmas', xmas)
+  renderer.setXmas(xmas)
+  tagline.textContent = xmas ? '// 聖誕版 · CHRISTMAS SAUCER JINGLE' : TAGLINE
+  $('xmas').textContent = xmas ? '↩ 返回原版 · ORIGINAL' : '🎄 聖誕版 · CHRISTMAS'
+  $('xmas').setAttribute('aria-pressed', String(xmas))
+  if (xmas) {
+    builtinId = null
+    track = { ...XMAS_SONG }
+    chart = null
+    $<HTMLInputElement>('file').value = ''
+    refreshMenu()
+  } else {
+    selectBuiltin('1-minute')
+  }
+})
+
 async function loadTrackBuffer(t: Track): Promise<AudioBuffer> {
   if (t.file) return decodeFile(t.file)
   if (t.url) {
