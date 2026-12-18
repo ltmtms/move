@@ -12,7 +12,7 @@ self.onmessage = (e: MessageEvent<Req>) => {
   const { samples, duration, difficulty, seed } = e.data
   try {
     const env = onsetEnvelope(samples, (r) => self.postMessage({ type: 'progress', value: r * 0.9 }))
-    const chart = buildChart(env, duration, difficulty, seed)
+    const chart = buildChart(env, duration, difficulty, seed, samples)
     self.postMessage({ type: 'done', chart })
   } catch (err) {
     self.postMessage({ type: 'error', message: err instanceof Error ? err.message : String(err) })

@@ -23,6 +23,8 @@ export interface Note {
   kit: number
   /** also crash a cymbal on this hit (phrase starts, double saucers) */
   cymbal: boolean
+  /** pitch class sounding in the music when it lands (0 = A … 11 = G#), for tuned hit sounds */
+  pitch?: number
 }
 
 export interface Section {
@@ -41,6 +43,10 @@ export interface Chart {
   /** ≤ 4 song sections, each with its own percussion kit */
   sections: Section[]
   notes: Note[]
+  /** song key (tonic 0 = A … 11 = G#), for tuned hit sounds */
+  key?: { tonic: number; minor: boolean }
+  /** tuning in cents from A = 440 Hz, so tuned hit sounds match the recording */
+  tuning?: number
 }
 
 export interface Vec {

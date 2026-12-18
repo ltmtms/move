@@ -369,11 +369,11 @@ function startGame(): void {
   const p = player
   engine = new Engine(chart, leadFor(difficulty, chart.bpm), view, (ms) => p.timeAt(ms), difficulty)
   kitShown = -1
-  kits?.setXmas(xmas)
+  kits?.setXmas(xmas, chart.key, chart.tuning)
   // drums land on the music's beat when the hit can be seen coming
   engine.onCue = (n, side) => {
     const at = p.ctxTimeAt(n.time)
-    kits?.play({ kit: n.kit, side, beat: n.beat, cymbal: n.cymbal, vel: 0.9, at })
+    kits?.play({ kit: n.kit, side, beat: n.beat, cymbal: n.cymbal, vel: 0.9, at, pitch: n.pitch })
     p.duck(at)
   }
   engine.onEvent = (e) => {
@@ -382,7 +382,7 @@ function startGame(): void {
     else {
       const n = e.note
       if (!n.cued) {
-        kits?.play({ kit: n.kit, side: e.side ?? n.side, beat: n.beat, cymbal: n.cymbal, vel: HitKits.velocity(e.judgment, e.slap) })
+        kits?.play({ kit: n.kit, side: e.side ?? n.side, beat: n.beat, cymbal: n.cymbal, vel: HitKits.velocity(e.judgment, e.slap), pitch: n.pitch })
         p.duck()
       }
       if (e.slap) kits?.slap()
@@ -507,7 +507,7 @@ function finish(): void {
 
 /** switch the percussion kit when the song enters a new section */
 function updateKit(t: number): void {
-  // Christmas mode keeps one snare + cymbal kit, so no kit banner
+  // Christmas mode plays chimes, so no drum-kit banner
   if (!chart || !kits || xmas) return
   let k = chart.sections[0]?.kit ?? 0
   for (const s of chart.sections) if (s.start <= t) k = s.kit

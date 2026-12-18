@@ -292,40 +292,45 @@ const KITS: { name: string; make: (b: B) => Omit<Kit, 'name'> }[] = [
       cymbal: crash(1.4),
     }),
   },
-  {
-    // Christmas variant only (not in the per-song rotation): bass drum, tom-toms, snare, cymbals
-    name: 'CHRISTMAS',
-    make: ({ membrane, noise, metal, both, crash }) => {
-      const snare = (freq: number, body: string, decay: number) =>
-        both(
-          noise({ type: 'white', filter: 'bandpass', freq, q: 0.7, decay, level: 2 }),
-          membrane(body, { pitchDecay: 0.02, octaves: 2, decay: 0.12, level: 0.95 }),
-        )
-      const bassDrum = membrane('C1', { pitchDecay: 0.05, octaves: 6, decay: 0.45, level: 1.1 })
-      // ride cymbal: a short bright ping
-      const ride = metal(520, { harmonicity: 5.1, modulationIndex: 24, resonance: 5200, octaves: 1.2, decay: 0.35, level: 0.32 })
-      return {
-        // [downbeat: bass drum, beat 3: tom-tom, beats 2 & 4: snare]
-        L: [bassDrum, membrane('G1', { pitchDecay: 0.08, octaves: 2.5, decay: 0.5, level: 0.95 }), snare(2400, 'F2', 0.2)], // floor tom
-        R: [bassDrum, membrane('D2', { pitchDecay: 0.06, octaves: 2, decay: 0.38, level: 0.9 }), snare(3400, 'B2', 0.16)], // high tom
-        // off-beats: ride cymbal
-        hat: { L: ride, R: ride },
-        cymbal: crash(1.1),
-      }
-    },
-  },
 ]
 
-/** index of the Christmas kit in KITS */
-const XMAS_KIT = 8
+/**
+ * Christmas variant: one short tuned bell chime per hit instead of drums.
+ * Chimes use the major pentatonic of the song's key so they sit inside the
+ * music.
+ */
+const PENTA = [0, 2, 4, 7, 9]
+const GAIN_CHIME = 1.6
+
+function chimes(out: Tone.ToneAudioNode) {
+  // one FM bell voice per hit: a sine carrier with a short inharmonic shimmer
+  const dest = new Tone.Gain(GAIN_CHIME).connect(out)
+  const fm = pool(
+    () =>
+      new Tone.FMSynth({
+        harmonicity: 5.07,
+        modulationIndex: 3,
+        oscillator: { type: 'sine' },
+        modulation: { type: 'sine' },
+        envelope: { attack: 0.001, decay: 0.24, sustain: 0, release: 0.05 },
+        modulationEnvelope: { attack: 0.001, decay: 0.06, sustain: 0, release: 0.03 },
+      }).connect(dest),
+    6,
+  )
+  const bell = (midi: number, t: number, v: number, cents = 0) =>
+    fm().triggerAttackRelease(Tone.Frequency(midi, 'midi').toFrequency() * Math.pow(2, cents / 1200), 0.24, t, v)
+  return { bell }
+}
 
 export class HitKits {
   private build: B
   private built = new Map<number, Kit>()
   private splash: Drum
   private current = -1
-  /** Christmas variant: every hit uses the CHRISTMAS kit */
-  private xmas = false
+  private out: Tone.ToneAudioNode
+  private chimeVoices: ReturnType<typeof chimes> | null = null
+  private dry: Tone.ToneAudioNode
+  private xmas: { bell: (m: number, t: number, v: number, cents?: number) => void; root: number; cents: number } | null = null
   readonly names = KITS.map((k) => k.name)
 
   private constructor(ctx: AudioContext | OfflineAudioContext, out?: AudioNode) {
@@ -336,7 +341,10 @@ export class HitKits {
     if (out) bus.connect(out)
     else bus.toDestination()
     const verb = new Tone.Freeverb({ roomSize: 0.6, dampening: 3000, wet: 0.16 }).connect(bus)
-    this.build = builders(new Tone.Gain(0.9).connect(verb))
+    this.out = new Tone.Gain(0.9).connect(verb)
+    // chimes skip the reverb so each one stays a single short sound
+    this.dry = new Tone.Gain(0.9).connect(bus)
+    this.build = builders(this.out)
     // SLAP: a short splash cymbal on top of any kit
     this.splash = this.build.metal(420, { harmonicity: 5.1, modulationIndex: 40, resonance: 6500, octaves: 1.4, decay: 0.35, level: 0.3 })
   }
@@ -364,10 +372,44 @@ export class HitKits {
     for (const k of kits) this.kit(this.index(k))
   }
 
-  /** Christmas variant on/off: snares and cymbals for every song section */
-  setXmas(on: boolean): void {
-    this.xmas = on
-    if (on) this.kit(XMAS_KIT)
+  /**
+   * Christmas variant on/off. `key` is the song's key (tonic 0 = A); the
+   * bells use the major pentatonic of its major (or relative major) key.
+   */
+  setXmas(on: boolean, key?: { tonic: number; minor: boolean }, tuning = 0): void {
+    if (!on) {
+      this.xmas = null
+      return
+    }
+    const major = key ? (key.tonic + (key.minor ? 3 : 0)) % 12 : 3 // default C
+    let root = 69 + major + 12 // A5 … G#6
+    if (root > 92) root -= 12
+    this.chimeVoices ??= chimes(this.dry)
+    // `tuning`: the recording's offset from A = 440 Hz, so chimes are in tune with it
+    this.xmas = { ...this.chimeVoices, root, cents: tuning }
+  }
+
+  /** pentatonic scale step i (may span octaves) above the chime root */
+  private note(i: number): number {
+    const x = this.xmas!
+    return x.root - 12 + PENTA[((i % 5) + 5) % 5] + 12 * Math.floor(i / 5)
+  }
+
+  /**
+   * One chime per hit at the pitch sounding in the music (`pitch`, 0 = A),
+   * left hand in A4–G#5, right hand in E5–D#6. Without a pitch, falls back
+   * to the key's pentatonic.
+   */
+  private chime(o: { side: Side; beat: number; pitch?: number }, t: number, vel: number): void {
+    let midi: number
+    if (o.pitch !== undefined) {
+      const lo = o.side === 'L' ? 69 : 76
+      midi = lo + ((69 + o.pitch - lo) % 12 + 12) % 12
+    } else {
+      const step = o.beat < 0 ? 1 : o.beat === 0 ? 0 : o.beat === 2 ? 2 : o.beat === 1 ? 3 : 4
+      midi = this.note(step + (o.side === 'R' ? 5 : 0))
+    }
+    this.xmas!.bell(midi, t, o.beat < 0 ? vel * 0.8 : vel, this.xmas!.cents)
   }
 
   /** returns true when the kit just changed (for the HUD banner) */
@@ -383,12 +425,13 @@ export class HitKits {
    * optional cymbal. `at` is an AudioContext time; a future `at` puts the
    * drum exactly on the music's beat.
    */
-  play(o: { kit: number; side: Side; beat: number; cymbal: boolean; vel: number; at?: number }): void {
-    const kit = this.kit(this.xmas ? XMAS_KIT : this.index(o.kit))
+  play(o: { kit: number; side: Side; beat: number; cymbal: boolean; vel: number; at?: number; pitch?: number }): void {
+    const kit = this.kit(this.index(o.kit))
     const t = Math.max(Tone.now(), o.at ?? 0)
     const accent = o.beat === 0 ? 1 : o.beat < 0 ? 0.75 : 0.85
     const vel = Math.min(1, o.vel * accent)
     try {
+      if (this.xmas) return this.chime(o, t, vel)
       if (o.beat < 0) kit.hat[o.side](t, vel)
       else kit[o.side][o.beat === 0 ? 0 : o.beat === 2 ? 1 : 2](t, vel)
       if (o.cymbal) kit.cymbal(t, vel * 0.8)
@@ -406,7 +449,8 @@ export class HitKits {
   /** SLAP: a short splash on top of the drum */
   slap(): void {
     try {
-      this.splash(Tone.now(), 0.7)
+      // Christmas: the hit's own chime is the only sound (no extra layer)
+      if (!this.xmas) this.splash(Tone.now(), 0.7)
     } catch (err) {
       console.warn(err)
     }

@@ -59,6 +59,10 @@ export interface Envelope {
   rms: Float32Array
   /** per frame: 12 chroma + 12 bass chroma + 6 timbre bands (frames × NB) */
   bands: Float32Array
+  /** the song's tuning in cents relative to A = 440 Hz (−50 … +50) */
+  tuning: number
+  /** overall strength of each pitch class (0 = A), from precise spectral peaks */
+  profile: number[]
 }
 
 /** 12 pitch classes (harmony) + 12 bass pitch classes + 6 log-spaced energy bands (timbre) */
@@ -66,7 +70,91 @@ export const NB = 30
 const BASS = 12
 const TIMBRE = 24
 
+/**
+ * Precise spectral peaks: a 4096-point FFT (5.4 Hz bins) whose local maxima
+ * are located to a fraction of a bin by parabolic interpolation. The
+ * coarse onset spectrum is too blurry to tell neighbouring semitones apart.
+ */
+class PeakScanner {
+  static N = 4096
+  private win = new Float32Array(PeakScanner.N)
+  private re = new Float32Array(PeakScanner.N)
+  private im = new Float32Array(PeakScanner.N)
+  private mag = new Float32Array(PeakScanner.N / 2)
+  private samples: Float32Array
+
+  constructor(samples: Float32Array) {
+    this.samples = samples
+    const N = PeakScanner.N
+    for (let i = 0; i < N; i++) this.win[i] = 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / N)
+  }
+
+  /** tonal peaks (Hz, strength) of the frame starting at sample `off`, between fmin and fmax */
+  peaks(off: number, fmin: number, fmax: number): { hz: number; w: number }[] {
+    const { N } = PeakScanner
+    const { re, im, mag, samples } = this
+    off = Math.max(0, Math.min(samples.length - N, Math.round(off)))
+    if (off < 0) return []
+    for (let i = 0; i < N; i++) {
+      re[i] = (samples[off + i] ?? 0) * this.win[i]
+      im[i] = 0
+    }
+    fft(re, im)
+    const k0 = Math.max(2, Math.floor((fmin * N) / ANALYSIS_RATE))
+    const k1 = Math.min(N / 2 - 2, Math.ceil((fmax * N) / ANALYSIS_RATE))
+    let top = 0
+    for (let k = k0 - 1; k <= k1 + 1; k++) {
+      mag[k] = Math.log1p(1000 * Math.hypot(re[k], im[k]))
+      top = Math.max(top, mag[k])
+    }
+    const out: { hz: number; w: number }[] = []
+    for (let k = k0; k <= k1; k++) {
+      const m = mag[k]
+      if (m < top * 0.6 || m <= mag[k - 1] || m < mag[k + 1]) continue
+      const a = mag[k - 1]
+      const b = mag[k + 1]
+      const d = (0.5 * (a - b)) / (a - 2 * m + b || 1)
+      out.push({ hz: ((k + d) * ANALYSIS_RATE) / N, w: m - top * 0.6 })
+    }
+    return out
+  }
+}
+
+/** pitch class of a frequency (0 = A … 11 = G#) for a reference A in Hz */
+function pitchClass(hz: number, ref: number): number {
+  return ((Math.round(12 * Math.log2(hz / ref)) % 12) + 12) % 12
+}
+
+/**
+ * Tuning of the recording (cents from A = 440 Hz) and its overall pitch-class
+ * profile, from the precise peaks of ~300 evenly spaced frames. Each peak's
+ * offset from the nearest semitone is averaged on a circle.
+ */
+export function songPitch(samples: Float32Array): { tuning: number; profile: number[] } {
+  const scan = new PeakScanner(samples)
+  const count = Math.min(300, Math.floor(samples.length / PeakScanner.N))
+  const all: { hz: number; w: number }[] = []
+  if (count >= 4) {
+    const step = Math.floor((samples.length - PeakScanner.N) / count)
+    for (let n = 0; n < count; n++) all.push(...scan.peaks(n * step, 60, 2500))
+  }
+  let c = 0
+  let s = 0
+  for (const p of all) {
+    const ang = (2 * Math.PI * 1200 * Math.log2(p.hz / 440)) / 100
+    c += p.w * Math.cos(ang)
+    s += p.w * Math.sin(ang)
+  }
+  const tuning = c || s ? (Math.atan2(s, c) / (2 * Math.PI)) * 100 : 0
+  const ref = 440 * Math.pow(2, tuning / 1200)
+  const profile = new Array(12).fill(0)
+  for (const p of all) profile[pitchClass(p.hz, ref)] += p.w
+  return { tuning, profile }
+}
+
 export function onsetEnvelope(samples: Float32Array, progress?: (r: number) => void): Envelope {
+  const { tuning, profile } = songPitch(samples)
+  const ref = 440 * Math.pow(2, tuning / 1200)
   const frames = Math.max(0, Math.floor((samples.length - FRAME) / HOP))
   const bins = FRAME / 2
   const lowBins = Math.ceil((180 / ANALYSIS_RATE) * FRAME)
@@ -85,7 +173,7 @@ export function onsetEnvelope(samples: Float32Array, progress?: (r: number) => v
   const timbre = new Int8Array(bins).fill(-1)
   for (let k = 1; k < bins; k++) {
     const hz = (k * ANALYSIS_RATE) / FRAME
-    const pc = ((Math.round(12 * Math.log2(hz / 440)) % 12) + 12) % 12
+    const pc = pitchClass(hz, ref)
     if (hz >= 200 && hz <= 5000) chroma[k] = pc
     else if (hz >= 50 && hz < 200) chroma[k] = BASS + pc
     if (hz >= 60) timbre[k] = Math.min(5, Math.floor(Math.log2(hz / 60) / (Math.log2(11000 / 60) / 6)))
@@ -120,7 +208,7 @@ export function onsetEnvelope(samples: Float32Array, progress?: (r: number) => v
     ;[prev, cur] = [cur, prev]
     if (progress && f % 2000 === 0) progress(f / frames)
   }
-  return { onset: normalizeAdaptive(onset), low: normalizeAdaptive(low), rms, bands }
+  return { onset: normalizeAdaptive(onset), low: normalizeAdaptive(low), rms, bands, tuning, profile }
 }
 
 /** Remove the local mean (≈0.5 s) and scale to unit std so peaks stand out. */
@@ -563,7 +651,11 @@ export function analyzeRhythm(
   return { bpm, beats, info: findDownbeats(env, beats, grid.segments), steady: steadyBeats / Math.max(1, beats.length) }
 }
 
-export function buildChart(env: Envelope, duration: number, difficulty: Difficulty, seed: number): Chart {
+/**
+ * `samples` (the 22.05 kHz mono analysis audio) lets each note read the
+ * exact pitches sounding when it lands; without it notes carry no pitch.
+ */
+export function buildChart(env: Envelope, duration: number, difficulty: Difficulty, seed: number, samples?: Float32Array): Chart {
   const { bpm, beats, info, steady } = analyzeRhythm(env, duration)
   const period = 60 / bpm
 
@@ -667,6 +759,7 @@ export function buildChart(env: Envelope, duration: number, difficulty: Difficul
     }
   })
 
+  const key = findKey(env.profile)
   return {
     bpm: Math.round(bpm * 10) / 10,
     duration,
@@ -674,6 +767,78 @@ export function buildChart(env: Envelope, duration: number, difficulty: Difficul
     downbeats: info.filter((b) => b.pos === 0).map((b) => b.t),
     steady,
     sections,
-    notes,
+    notes: samples ? pitchNotes(samples, notes, key, env.tuning) : notes,
+    key,
+    tuning: env.tuning,
   }
+}
+
+const MAJOR_SCALE = [0, 2, 4, 5, 7, 9, 11]
+
+/**
+ * Give every note the pitch class sounding in the music when it lands, from
+ * the precise spectral peaks of the ~0.19 s just after the hit, in the
+ * song's own tuning. Left hand leans on the bass (the chord root), right hand
+ * on the harmony above it. Notes outside the song's key count half, so a
+ * passing note never wins.
+ */
+function pitchNotes(samples: Float32Array, notes: Note[], key: { tonic: number; minor: boolean }, tuning: number): Note[] {
+  const major = (key.tonic + (key.minor ? 3 : 0)) % 12
+  const inKey = (pc: number) => MAJOR_SCALE.includes((pc - major + 12) % 12)
+  const ref = 440 * Math.pow(2, tuning / 1200)
+  const scan = new PeakScanner(samples)
+  for (const n of notes) {
+    const harm = new Array(12).fill(0)
+    const bass = new Array(12).fill(0)
+    for (const p of scan.peaks((n.time - 0.01) * ANALYSIS_RATE, 60, 2500)) (p.hz < 200 ? bass : harm)[pitchClass(p.hz, ref)] += p.w
+    let best = -1
+    let bestScore = 0
+    for (let pc = 0; pc < 12; pc++) {
+      const score = (n.side === 'L' ? harm[pc] + 0.6 * bass[pc] : harm[pc]) * (inKey(pc) ? 1 : 0.5)
+      if (score > bestScore) {
+        bestScore = score
+        best = pc
+      }
+    }
+    // silence or noise: leave it unpitched (the key's pentatonic is used)
+    if (best >= 0) n.pitch = best
+  }
+  return notes
+}
+
+/**
+ * Song key from its pitch-class profile (Krumhansl–Kessler profiles),
+ * so tuned hit sounds (Christmas chimes) fit the music. tonic: 0 = A … 11 = G#.
+ */
+function findKey(mean: number[]): { tonic: number; minor: boolean } {
+  const MAJOR = [6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88]
+  const MINOR = [6.33, 2.68, 3.52, 5.38, 2.6, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17]
+  const corr = (prof: number[], tonic: number) => {
+    const n = 12
+    const mx = mean.reduce((a, b) => a + b, 0) / n
+    const my = prof.reduce((a, b) => a + b, 0) / n
+    let sxy = 0
+    let sxx = 0
+    let syy = 0
+    for (let c = 0; c < n; c++) {
+      const x = mean[(c + tonic) % 12] - mx
+      const y = prof[c] - my
+      sxy += x * y
+      sxx += x * x
+      syy += y * y
+    }
+    return sxy / Math.sqrt(sxx * syy || 1)
+  }
+  let best = { tonic: 0, minor: false }
+  let bestR = -Infinity
+  for (let t = 0; t < 12; t++) {
+    for (const minor of [false, true]) {
+      const r = corr(minor ? MINOR : MAJOR, t)
+      if (r > bestR) {
+        bestR = r
+        best = { tonic: t, minor }
+      }
+    }
+  }
+  return best
 }
