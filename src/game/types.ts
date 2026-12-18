@@ -41,6 +41,8 @@ export interface Chart {
   /** ≤ 4 song sections, each with its own percussion kit */
   sections: Section[]
   notes: Note[]
+  /** song key (tonic 0 = A … 11 = G#), for tuned hit sounds */
+  key?: { tonic: number; minor: boolean }
 }
 
 export interface Vec {

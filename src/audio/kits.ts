@@ -294,11 +294,71 @@ const KITS: { name: string; make: (b: B) => Omit<Kit, 'name'> }[] = [
   },
 ]
 
+/**
+ * Christmas variant: tuned bell chimes instead of drums, sleigh bells on
+ * off-beats, a glockenspiel sparkle instead of cymbals and a sleigh-bell
+ * shake for SLAP. Bells use the major pentatonic of the song's key so they
+ * sit inside the music.
+ */
+const PENTA = [0, 2, 4, 7, 9]
+
+function chimes(out: Tone.ToneAudioNode) {
+  // FM bell (inharmonic shimmer) + a pure sine for the tone
+  const fmDest = new Tone.Gain(1.25).connect(out)
+  const sineDest = new Tone.Gain(0.26).connect(out)
+  const fm = pool(
+    () =>
+      new Tone.FMSynth({
+        harmonicity: 5.07,
+        modulationIndex: 5,
+        oscillator: { type: 'sine' },
+        modulation: { type: 'sine' },
+        envelope: { attack: 0.001, decay: 1.4, sustain: 0, release: 0.6 },
+        modulationEnvelope: { attack: 0.001, decay: 0.3, sustain: 0, release: 0.2 },
+      }).connect(fmDest),
+    8,
+  )
+  const sine = pool(
+    () =>
+      new Tone.Synth({ oscillator: { type: 'sine' }, envelope: { attack: 0.001, decay: 1.8, sustain: 0, release: 0.8 } }).connect(sineDest),
+    8,
+  )
+  const bell = (midi: number, t: number, v: number) => {
+    const f = Tone.Frequency(midi, 'midi').toFrequency()
+    fm().triggerAttackRelease(f, 1.4, t, v)
+    sine().triggerAttackRelease(f, 1.8, t, v)
+  }
+  // sleigh bells: a few small metallic jingles with jittered spacing
+  const jingleDest = new Tone.Filter({ type: 'highpass', frequency: 3500 }).connect(new Tone.Gain(0.55).connect(out))
+  const jingle = pool(
+    () =>
+      new Tone.MetalSynth({
+        harmonicity: 3.1,
+        modulationIndex: 18,
+        resonance: 9000,
+        octaves: 0.8,
+        envelope: { attack: 0.001, decay: 0.09, release: 0.03 },
+      }).connect(jingleDest),
+    10,
+  )
+  const sleigh = (t: number, v: number, n: number) => {
+    let at = t
+    for (let k = 0; k < n; k++) {
+      jingle().triggerAttackRelease(2200 + Math.random() * 900, 0.09, at, v * (1 - k / (n + 1)))
+      at += 0.022 + Math.random() * 0.026
+    }
+  }
+  return { bell, sleigh }
+}
+
 export class HitKits {
   private build: B
   private built = new Map<number, Kit>()
   private splash: Drum
   private current = -1
+  private out: Tone.ToneAudioNode
+  private chimeVoices: ReturnType<typeof chimes> | null = null
+  private xmas: { bell: (m: number, t: number, v: number) => void; sleigh: (t: number, v: number, n: number) => void; root: number } | null = null
   readonly names = KITS.map((k) => k.name)
 
   private constructor(ctx: AudioContext) {
@@ -307,7 +367,8 @@ export class HitKits {
     Tone.getContext().lookAhead = 0
     const bus = new Tone.Compressor({ threshold: -18, ratio: 4, attack: 0.002, release: 0.12 }).toDestination()
     const verb = new Tone.Freeverb({ roomSize: 0.6, dampening: 3000, wet: 0.16 }).connect(bus)
-    this.build = builders(new Tone.Gain(0.9).connect(verb))
+    this.out = new Tone.Gain(0.9).connect(verb)
+    this.build = builders(this.out)
     // SLAP: a short splash cymbal on top of any kit
     this.splash = this.build.metal(420, { harmonicity: 5.1, modulationIndex: 40, resonance: 6500, octaves: 1.4, decay: 0.35, level: 0.3 })
   }
@@ -334,6 +395,43 @@ export class HitKits {
     for (const k of kits) this.kit(this.index(k))
   }
 
+  /**
+   * Christmas variant on/off. `key` is the song's key (tonic 0 = A); the
+   * bells use the major pentatonic of its major (or relative major) key.
+   */
+  setXmas(on: boolean, key?: { tonic: number; minor: boolean }): void {
+    if (!on) {
+      this.xmas = null
+      return
+    }
+    const major = key ? (key.tonic + (key.minor ? 3 : 0)) % 12 : 3 // default C
+    let root = 69 + major + 12 // A5 … G#6
+    if (root > 92) root -= 12
+    this.chimeVoices ??= chimes(this.out)
+    this.xmas = { ...this.chimeVoices, root }
+  }
+
+  /** pentatonic scale step i (may span octaves) above the chime root */
+  private note(i: number): number {
+    const x = this.xmas!
+    return x.root - 12 + PENTA[((i % 5) + 5) % 5] + 12 * Math.floor(i / 5)
+  }
+
+  private chime(o: { side: Side; beat: number; cymbal: boolean; vel: number }, t: number, vel: number): void {
+    const x = this.xmas!
+    if (o.beat < 0) x.sleigh(t, vel * 0.9, 4)
+    else {
+      // left hand lower, right hand higher; the downbeat lands on the root
+      const step = o.beat === 0 ? 0 : o.beat === 2 ? 2 : o.beat === 1 ? 3 : 4
+      x.bell(this.note(step + (o.side === 'R' ? 5 : 0)), t, vel)
+    }
+    if (o.cymbal) {
+      // glockenspiel sparkle: a fast rising arpeggio
+      ;[5, 7, 8, 10].forEach((s, k) => x.bell(this.note(s + 5), t + 0.05 * (k + 1), vel * 0.55))
+      x.sleigh(t, vel * 0.7, 6)
+    }
+  }
+
   /** returns true when the kit just changed (for the HUD banner) */
   setKit(kit: number): boolean {
     const k = this.index(kit)
@@ -353,6 +451,7 @@ export class HitKits {
     const accent = o.beat === 0 ? 1 : o.beat < 0 ? 0.75 : 0.85
     const vel = Math.min(1, o.vel * accent)
     try {
+      if (this.xmas) return this.chime(o, t, vel)
       if (o.beat < 0) kit.hat[o.side](t, vel)
       else kit[o.side][o.beat === 0 ? 0 : o.beat === 2 ? 1 : 2](t, vel)
       if (o.cymbal) kit.cymbal(t, vel * 0.8)
@@ -370,7 +469,12 @@ export class HitKits {
   /** SLAP: a short splash on top of the drum */
   slap(): void {
     try {
-      this.splash(Tone.now(), 0.7)
+      if (this.xmas) {
+        // sleigh-bell shake and a high twinkle
+        const t = Tone.now()
+        this.xmas.sleigh(t, 0.9, 9)
+        this.xmas.bell(this.note(10), t + 0.03, 0.45)
+      } else this.splash(Tone.now(), 0.7)
     } catch (err) {
       console.warn(err)
     }

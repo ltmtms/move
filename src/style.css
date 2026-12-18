@@ -1143,3 +1143,15 @@ body.xmas .snow {
     animation: none;
   }
 }
+
+/* ───────── hands-up retry on the results screen ───────── */
+.hold-again {
+  margin: 4px 0 0;
+  font-size: 13px;
+  color: var(--dim);
+  text-align: center;
+}
+
+.hold-bar {
+  width: min(320px, 100%);
+}

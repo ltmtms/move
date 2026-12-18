@@ -90,7 +90,10 @@ let sfx: Sfx | null = null
 let kits: HitKitsT | null = null
 let HitKits: typeof HitKitsT
 let kitShown = -1
-let mode: 'idle' | 'calibrate' | 'play' | 'paused' = 'idle'
+let mode: 'idle' | 'calibrate' | 'play' | 'paused' | 'results' = 'idle'
+/** seconds both hands have been held up on the results screen */
+let retryHold = 0
+const RETRY_HOLD = 3
 let lastFrame: BodyFrame | null = null
 let calibHold = 0
 let lastTick = performance.now()
@@ -303,8 +306,7 @@ function updateCalibration(dt: number): void {
   let msg = '退後一點，讓鏡頭見到你的頭、肩膀和雙手'
   let ok = false
   if (f?.anchor && f.palms.L && f.palms.R) {
-    const shoulderY = f.anchor.y
-    ok = f.palms.L.y < shoulderY && f.palms.R.y < shoulderY
+    ok = handsUp(f)
     msg = ok ? '保持！HOLD…' : '很好！現在舉高雙手 · RAISE BOTH HANDS'
   } else if (f?.anchor) {
     msg = '看到你了！讓雙手都入鏡 · SHOW BOTH HANDS'
@@ -317,6 +319,19 @@ function updateCalibration(dt: number): void {
   if (calibHold >= 1) startGame()
 }
 
+/** both palms above the shoulders */
+function handsUp(f: BodyFrame | null): boolean {
+  return !!(f?.anchor && f.palms.L && f.palms.R && f.palms.L.y < f.anchor.y && f.palms.R.y < f.anchor.y)
+}
+
+/** results screen: hold both hands up for 3 s to play the song again */
+function updateRetry(dt: number): void {
+  // drains no faster than it fills, so a dropped camera frame costs little
+  retryHold = handsUp(lastFrame) ? retryHold + dt : Math.max(0, retryHold - dt)
+  $('hold-fill').style.width = `${Math.min(100, (retryHold / RETRY_HOLD) * 100)}%`
+  if (retryHold >= RETRY_HOLD) startGame()
+}
+
 // ───────────────────────── game ─────────────────────────
 function startGame(): void {
   if (!chart || !track?.buffer) return
@@ -325,6 +340,7 @@ function startGame(): void {
   const p = player
   engine = new Engine(chart, leadFor(difficulty, chart.bpm), view, (ms) => p.timeAt(ms), difficulty)
   kitShown = -1
+  kits?.setXmas(xmas, chart.key)
   // drums land on the music's beat when the hit can be seen coming
   engine.onCue = (n, side) =>
     kits?.play({ kit: n.kit, side, beat: n.beat, cymbal: n.cymbal, vel: 0.9, at: p.ctxTimeAt(n.time) })
@@ -448,6 +464,9 @@ function finish(): void {
   const isBest = !best || s.score > best.score
   if (isBest) writeBest(track.name, difficulty, s.score, grade)
   $('new-best').classList.toggle('visible', isBest && s.score > 0)
+  retryHold = 0
+  $('hold-fill').style.width = '0%'
+  mode = 'results'
   show('results')
 }
 
@@ -474,6 +493,7 @@ function frame(now: number): void {
   lastTick = now
 
   if (mode === 'calibrate') updateCalibration(dt)
+  if (mode === 'results') updateRetry(dt)
 
   if ((mode === 'play' || mode === 'paused') && engine && player && chart) {
     const t = player.time()

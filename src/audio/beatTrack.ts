@@ -675,5 +675,46 @@ export function buildChart(env: Envelope, duration: number, difficulty: Difficul
     steady,
     sections,
     notes,
+    key: findKey(env),
   }
+}
+
+/**
+ * Song key from the mean harmony + bass chroma (Krumhansl–Kessler profiles),
+ * so tuned hit sounds (Christmas chimes) fit the music. tonic: 0 = A … 11 = G#.
+ */
+function findKey(env: Envelope): { tonic: number; minor: boolean } {
+  const MAJOR = [6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88]
+  const MINOR = [6.33, 2.68, 3.52, 5.38, 2.6, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17]
+  const frames = env.bands.length / NB
+  const mean = new Array(12).fill(0)
+  for (let f = 0; f < frames; f++) for (let c = 0; c < 12; c++) mean[c] += env.bands[f * NB + c] + env.bands[f * NB + BASS + c]
+  const corr = (prof: number[], tonic: number) => {
+    const n = 12
+    const mx = mean.reduce((a, b) => a + b, 0) / n
+    const my = prof.reduce((a, b) => a + b, 0) / n
+    let sxy = 0
+    let sxx = 0
+    let syy = 0
+    for (let c = 0; c < n; c++) {
+      const x = mean[(c + tonic) % 12] - mx
+      const y = prof[c] - my
+      sxy += x * y
+      sxx += x * x
+      syy += y * y
+    }
+    return sxy / Math.sqrt(sxx * syy || 1)
+  }
+  let best = { tonic: 0, minor: false }
+  let bestR = -Infinity
+  for (let t = 0; t < 12; t++) {
+    for (const minor of [false, true]) {
+      const r = corr(minor ? MINOR : MAJOR, t)
+      if (r > bestR) {
+        bestR = r
+        best = { tonic: t, minor }
+      }
+    }
+  }
+  return best
 }
