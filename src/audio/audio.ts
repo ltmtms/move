@@ -10,6 +10,25 @@ export function audioContext(): AudioContext {
   return shared
 }
 
+const masters = new WeakMap<BaseAudioContext, AudioNode>()
+
+/** shared master limiter: music + hit sounds together never clip */
+export function masterOut(ctx: BaseAudioContext = audioContext()): AudioNode {
+  let m = masters.get(ctx)
+  if (!m) {
+    const limit = ctx.createDynamicsCompressor()
+    limit.threshold.value = -2
+    limit.knee.value = 0
+    limit.ratio.value = 20
+    limit.attack.value = 0.001
+    limit.release.value = 0.08
+    limit.connect(ctx.destination)
+    masters.set(ctx, limit)
+    m = limit
+  }
+  return m
+}
+
 export async function decodeFile(file: File): Promise<AudioBuffer> {
   const data = await file.arrayBuffer()
   return audioContext().decodeAudioData(data)
@@ -72,6 +91,24 @@ export function hashString(s: string): number {
  * Plays the track and exposes a sample-accurate song clock that can also map
  * any performance.now() timestamp (e.g. a camera frame) onto song time.
  */
+/** target RMS of a song's loud passages (90th percentile of 100 ms windows) */
+const MUSIC_RMS = 0.13
+
+/** playback gain that brings the song's loud passages to MUSIC_RMS */
+function songLevel(buffer: AudioBuffer): number {
+  const x = buffer.getChannelData(0)
+  const w = Math.max(1, Math.round(buffer.sampleRate * 0.1))
+  const rms: number[] = []
+  for (let i = 0; i + w <= x.length; i += w) {
+    let s = 0
+    for (let j = i; j < i + w; j += 4) s += x[j] * x[j]
+    rms.push(Math.sqrt(s / (w / 4)))
+  }
+  rms.sort((a, b) => a - b)
+  const loud = rms[Math.floor(rms.length * 0.9)] || MUSIC_RMS
+  return Math.min(1.2, Math.max(0.25, MUSIC_RMS / loud))
+}
+
 export class SongPlayer {
   private ctx = audioContext()
   private src: AudioBufferSourceNode | null = null
@@ -83,11 +120,24 @@ export class SongPlayer {
 
   private buffer: AudioBuffer
 
+  /** dips under each hit sound so the music never covers it */
+  private ducker: GainNode
+
   constructor(buffer: AudioBuffer) {
     this.buffer = buffer
     this.gain = this.ctx.createGain()
-    this.gain.gain.value = 0.9
-    this.gain.connect(this.ctx.destination)
+    // every song plays at the same loudness, leaving room for the hit sounds
+    this.gain.gain.value = songLevel(buffer)
+    this.ducker = this.ctx.createGain()
+    this.gain.connect(this.ducker).connect(masterOut(this.ctx))
+  }
+
+  /** dip the music ~6 dB for a moment at AudioContext time `at` (default now) */
+  duck(at?: number): void {
+    const t = Math.max(this.ctx.currentTime, at ?? 0)
+    const g = this.ducker.gain
+    g.setTargetAtTime(0.5, t, 0.008)
+    g.setTargetAtTime(1, t + 0.09, 0.12)
   }
 
   /** start so that song time 0 happens `delay` seconds from now */

@@ -1,5 +1,5 @@
 import './style.css'
-import { analyze, audioContext, decodeFile, decodeUrl, hashString, renderDemoTrack, SongPlayer, Sfx } from './audio/audio.ts'
+import { analyze, audioContext, decodeFile, decodeUrl, hashString, masterOut, renderDemoTrack, SongPlayer, Sfx } from './audio/audio.ts'
 import type { HitKits as HitKitsT } from './audio/kits.ts'
 import { Engine, gradeFor, SLAP_SPEED } from './game/engine.ts'
 import { Renderer } from './game/renderer.ts'
@@ -245,7 +245,7 @@ async function begin(): Promise<void> {
   try {
     if (!kits) {
       ;({ HitKits } = await import('./audio/kits.ts'))
-      kits = HitKits.create(audioContext())
+      kits = HitKits.create(audioContext(), masterOut())
     }
     // camera first so the permission prompt appears while we crunch audio
     if (!video.srcObject) {
@@ -342,14 +342,20 @@ function startGame(): void {
   kitShown = -1
   kits?.setXmas(xmas, chart.key)
   // drums land on the music's beat when the hit can be seen coming
-  engine.onCue = (n, side) =>
-    kits?.play({ kit: n.kit, side, beat: n.beat, cymbal: n.cymbal, vel: 0.9, at: p.ctxTimeAt(n.time) })
+  engine.onCue = (n, side) => {
+    const at = p.ctxTimeAt(n.time)
+    kits?.play({ kit: n.kit, side, beat: n.beat, cymbal: n.cymbal, vel: 0.9, at })
+    p.duck(at)
+  }
   engine.onEvent = (e) => {
     renderer.event(e)
     if (e.judgment === 'miss') sfx?.miss()
     else {
       const n = e.note
-      if (!n.cued) kits?.play({ kit: n.kit, side: e.side ?? n.side, beat: n.beat, cymbal: n.cymbal, vel: HitKits.velocity(e.judgment, e.slap) })
+      if (!n.cued) {
+        kits?.play({ kit: n.kit, side: e.side ?? n.side, beat: n.beat, cymbal: n.cymbal, vel: HitKits.velocity(e.judgment, e.slap) })
+        p.duck()
+      }
       if (e.slap) kits?.slap()
     }
     bumpCombo()
