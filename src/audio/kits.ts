@@ -295,30 +295,38 @@ const KITS: { name: string; make: (b: B) => Omit<Kit, 'name'> }[] = [
 ]
 
 /**
- * Christmas variant: one short tuned bell chime per hit instead of drums.
- * Chimes use the major pentatonic of the song's key so they sit inside the
- * music.
+ * Christmas variant: one short xylophone note per hit instead of drums. The
+ * notes follow the music's harmony (see HitKits.setXmas).
  */
 const PENTA = [0, 2, 4, 7, 9]
-const GAIN_CHIME = 1.6
+const GAIN_CHIME = 0.6
 
 function chimes(out: Tone.ToneAudioNode) {
-  // one FM bell voice per hit: a sine carrier with a short inharmonic shimmer
+  // a mallet on a wooden bar: a clear fundamental, a bar overtone at ~3x that
+  // dies in a few ms (the "tock"), and a tiny noise tick for the mallet strike.
+  // The partials sit at different frequencies, so they never cancel.
   const dest = new Tone.Gain(GAIN_CHIME).connect(out)
-  const fm = pool(
-    () =>
-      new Tone.FMSynth({
-        harmonicity: 5.07,
-        modulationIndex: 3,
-        oscillator: { type: 'sine' },
-        modulation: { type: 'sine' },
-        envelope: { attack: 0.001, decay: 0.24, sustain: 0, release: 0.05 },
-        modulationEnvelope: { attack: 0.001, decay: 0.06, sustain: 0, release: 0.03 },
-      }).connect(dest),
+  const body = pool(
+    () => new Tone.Synth({ oscillator: { type: 'sine' }, envelope: { attack: 0.001, decay: 0.2, sustain: 0, release: 0.03 } }).connect(dest),
     6,
   )
-  const bell = (midi: number, t: number, v: number, cents = 0) =>
-    fm().triggerAttackRelease(Tone.Frequency(midi, 'midi').toFrequency() * Math.pow(2, cents / 1200), 0.24, t, v)
+  const tock = pool(
+    () => new Tone.Synth({ oscillator: { type: 'sine' }, envelope: { attack: 0.001, decay: 0.05, sustain: 0, release: 0.02 } }).connect(new Tone.Gain(0.55).connect(dest)),
+    6,
+  )
+  const tick = pool(
+    () =>
+      new Tone.NoiseSynth({ noise: { type: 'pink' }, envelope: { attack: 0.0005, decay: 0.012, sustain: 0 } }).connect(
+        new Tone.Filter({ type: 'bandpass', frequency: 3200, Q: 0.8 }).connect(new Tone.Gain(0.5).connect(dest)),
+      ),
+    4,
+  )
+  const bell = (midi: number, t: number, v: number, cents = 0) => {
+    const f = Tone.Frequency(midi, 'midi').toFrequency() * Math.pow(2, cents / 1200)
+    body().triggerAttackRelease(f, 0.2, t, v)
+    tock().triggerAttackRelease(f * 3, 0.05, t, v)
+    tick().triggerAttackRelease(0.012, t, v)
+  }
   return { bell }
 }
 
