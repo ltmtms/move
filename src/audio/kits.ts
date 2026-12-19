@@ -295,37 +295,42 @@ const KITS: { name: string; make: (b: B) => Omit<Kit, 'name'> }[] = [
 ]
 
 /**
- * Christmas variant: one short xylophone note per hit instead of drums. The
+ * Christmas variant: one short handbell note per hit instead of drums. The
  * notes follow the music's harmony (see HitKits.setXmas).
  */
 const PENTA = [0, 2, 4, 7, 9]
-const GAIN_CHIME = 0.6
+const GAIN_CHIME = 0.5
 
 function chimes(out: Tone.ToneAudioNode) {
-  // a mallet on a wooden bar: a clear fundamental, a bar overtone at ~3x that
-  // dies in a few ms (the "tock"), and a tiny noise tick for the mallet strike.
-  // The partials sit at different frequencies, so they never cancel.
+  // a struck handbell: a pure fundamental that rings ~0.4 s, an octave partial,
+  // an inharmonic upper partial (~4.2x) that dies quickly (the bright "ting"
+  // of the strike) and a tiny metallic tick. All partials sit at different
+  // frequencies, so they never cancel.
   const dest = new Tone.Gain(GAIN_CHIME).connect(out)
-  const body = pool(
-    () => new Tone.Synth({ oscillator: { type: 'sine' }, envelope: { attack: 0.001, decay: 0.2, sustain: 0, release: 0.03 } }).connect(dest),
-    6,
-  )
-  const tock = pool(
-    () => new Tone.Synth({ oscillator: { type: 'sine' }, envelope: { attack: 0.001, decay: 0.05, sustain: 0, release: 0.02 } }).connect(new Tone.Gain(0.55).connect(dest)),
-    6,
-  )
+  const partial = (decay: number, gain: number) =>
+    pool(
+      () =>
+        new Tone.Synth({ oscillator: { type: 'sine' }, envelope: { attack: 0.001, decay, sustain: 0, release: 0.04 } }).connect(
+          new Tone.Gain(gain).connect(dest),
+        ),
+      6,
+    )
+  const fund = partial(0.4, 1)
+  const octave = partial(0.28, 0.45)
+  const strike = partial(0.07, 0.3)
   const tick = pool(
     () =>
-      new Tone.NoiseSynth({ noise: { type: 'pink' }, envelope: { attack: 0.0005, decay: 0.012, sustain: 0 } }).connect(
-        new Tone.Filter({ type: 'bandpass', frequency: 3200, Q: 0.8 }).connect(new Tone.Gain(0.5).connect(dest)),
+      new Tone.NoiseSynth({ noise: { type: 'white' }, envelope: { attack: 0.0005, decay: 0.01, sustain: 0 } }).connect(
+        new Tone.Filter({ type: 'highpass', frequency: 5000 }).connect(new Tone.Gain(0.35).connect(dest)),
       ),
     4,
   )
   const bell = (midi: number, t: number, v: number, cents = 0) => {
     const f = Tone.Frequency(midi, 'midi').toFrequency() * Math.pow(2, cents / 1200)
-    body().triggerAttackRelease(f, 0.2, t, v)
-    tock().triggerAttackRelease(f * 3, 0.05, t, v)
-    tick().triggerAttackRelease(0.012, t, v)
+    fund().triggerAttackRelease(f, 0.4, t, v)
+    octave().triggerAttackRelease(f * 2, 0.28, t, v)
+    strike().triggerAttackRelease(f * 4.2, 0.07, t, v)
+    tick().triggerAttackRelease(0.01, t, v)
   }
   return { bell }
 }
